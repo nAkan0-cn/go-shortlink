@@ -1,0 +1,7 @@
+# 编译出来的可执行文件
+*.exe
+/server
+/go-shortlink
+
+# GoLand 的项目配置
+.idea/
