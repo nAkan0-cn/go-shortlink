@@ -1,5 +1,6 @@
-// 开始时间 2026.11.27.18：53
-// 结束时间 2026.11.27.19:32
+//开始时间 2026.11.30.19：11
+//结束时间 2026.11.30.19：34
+
 package repository
 
 import (
@@ -10,14 +11,12 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-var (
-	ErrDuplicate = errors.New("duplicate code") // 短码已存在（MySQL 1062）
-	ErrNotFound  = errors.New("link not found") // 查不到（sql.ErrNoRows）
-)
-
-type LinkRepo struct {
-	db *sql.DB
+type Repo struct {
+	dataBase *sql.DB
 }
+
+var ErrDuplicate = errors.New("code_duplicated")
+var ErrNotFound = errors.New("not_found")
 
 func isDuplicate(err error) bool {
 	var mysqlErr *mysql.MySQLError
@@ -28,12 +27,14 @@ func isDuplicate(err error) bool {
 	return false
 }
 
-func NewLinkRepo(db *sql.DB) *LinkRepo {
-	res := &LinkRepo{db: db}
+func New(db *sql.DB) *Repo {
+	res := &Repo{}
+	res.dataBase = db
 	return res
 }
-func (r *LinkRepo) CreateTable(ctx context.Context) error {
-	_, err := r.db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS links("+
+
+func (r *Repo) CreateTable(ctx context.Context) error {
+	_, err := r.dataBase.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS links("+
 		"id BIGINT PRIMARY KEY AUTO_INCREMENT,"+
 		"code VARCHAR(16) NOT NULL UNIQUE,"+
 		"url VARCHAR(2048) NOT NULL,"+
@@ -41,12 +42,14 @@ func (r *LinkRepo) CreateTable(ctx context.Context) error {
 		");")
 	return err
 }
-func (r *LinkRepo) Insert(ctx context.Context, code, url string) (int64, error) {
-	res, err := r.db.ExecContext(ctx, "INSERT INTO links (code,url) VALUES (?,?)", code, url)
+
+func (r *Repo) Insert(ctx context.Context, code, url string) (int64, error) {
+	res, err := r.dataBase.ExecContext(ctx, "INSERT INTO links (code,url) VALUES (?,?)", code, url)
 
 	if isDuplicate(err) {
 		return 0, ErrDuplicate
 	}
+
 	if err != nil {
 		return 0, err
 	}
@@ -58,15 +61,20 @@ func (r *LinkRepo) Insert(ctx context.Context, code, url string) (int64, error) 
 	}
 	return id, nil
 }
-func (r *LinkRepo) FindURL(ctx context.Context, code string) (string, error) {
-	res := r.db.QueryRowContext(ctx, "SELECT url FROM links WHERE code = ?", code)
+
+func (r *Repo) FindURL(ctx context.Context, code string) (string, error) {
+	res := r.dataBase.QueryRowContext(ctx, "SELECT url FROM links WHERE code = ?", code)
+
 	var url string
 	err := res.Scan(&url)
+
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
+
 	if err != nil {
 		return "", err
 	}
+
 	return url, nil
 }

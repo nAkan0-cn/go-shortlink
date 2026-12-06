@@ -1,26 +1,27 @@
-//开始时间 2026.11.27.19:33
-//结束时间 2026.11.27.19:52
-
+// 开始时间 2026.12.3.14:43
+// 结束时间 2026.12.3.14:45
 package service
 
 import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"strings"
-
 	"github.com/nAkan0-cn/go-shortlink/internal/repository"
-)
-
-var (
-	ErrEmptyField = errors.New("empty field")  // Create：code 或 url 去空格后为空
-	ErrEmptyURL   = errors.New("empty url")    // Shorten：url 去空格后为空
-	ErrCodeExists = errors.New("code exists")  // Create：短码已被占用
-	ErrNotFound   = errors.New("not found")    // Resolve：查不到
-	ErrNoFreeCode = errors.New("no free code") // Shorten：试满 maxTry 次都重复
+	"strings"
 )
 
 const codeChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+var ErrEmptyField = errors.New("empty_field")
+var ErrCodeExists = errors.New("code_exists")
+var ErrNotFound = errors.New("not_found")
+var ErrEmptyURL = errors.New("empty_url")
+var ErrNoFreeCode = errors.New("no_free_code")
+
+type LinkStore interface {
+	Insert(ctx context.Context, code, url string) (int64, error)
+	FindURL(ctx context.Context, code string) (string, error)
+}
 
 type Link struct {
 	ID   int64
@@ -28,19 +29,38 @@ type Link struct {
 	URL  string
 }
 
-type LinkService struct {
-	repo   *repository.LinkRepo
-	gen    func() (string, error) // 生成一个随机短码
-	maxTry int                    // Shorten 最多试几次
+type Service struct {
+	repo   LinkStore
+	gen    func() (string, error)
+	maxTry int
 }
 
-func NewLinkService(repo *repository.LinkRepo) *LinkService {
-	res := &LinkService{repo: repo, gen: func() (string, error) {
+func generateCode(n int) (string, error) {
+
+	res := make([]byte, n)
+	_, err := rand.Read(res)
+
+	if err != nil {
+		return "", err
+	}
+
+	for i := range res {
+		res[i] = codeChars[int(res[i])%len(codeChars)]
+	}
+
+	return string(res), nil
+}
+
+func New(store LinkStore) *Service {
+	res := &Service{}
+	res.repo = store
+	res.gen = func() (string, error) {
 		return generateCode(6)
-	}, maxTry: 5}
+	}
+	res.maxTry = 5
 	return res
 }
-func (s *LinkService) Create(ctx context.Context, code, url string) (Link, error) {
+func (s *Service) Create(ctx context.Context, code, url string) (Link, error) {
 	code = strings.TrimSpace(code)
 	url = strings.TrimSpace(url)
 
@@ -58,54 +78,49 @@ func (s *LinkService) Create(ctx context.Context, code, url string) (Link, error
 		return Link{}, err
 	}
 
-	return Link{ID: id, Code: code, URL: url}, nil
-}
-func (s *LinkService) Shorten(ctx context.Context, url string) (Link, error) {
+	res := Link{}
+	res.ID = id
+	res.URL = url
+	res.Code = code
 
+	return res, nil
+}
+func (s *Service) Resolve(ctx context.Context, code string) (string, error) {
+	url, err := s.repo.FindURL(ctx, code)
+
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", ErrNotFound
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	return url, nil
+}
+func (s *Service) Shorten(ctx context.Context, url string) (Link, error) {
 	url = strings.TrimSpace(url)
+
 	if url == "" {
 		return Link{}, ErrEmptyURL
 	}
 
 	for i := 0; i < s.maxTry; i++ {
 		code, err := s.gen()
+
 		if err != nil {
 			return Link{}, err
 		}
-
 		id, err1 := s.repo.Insert(ctx, code, url)
-
 		if errors.Is(err1, repository.ErrDuplicate) {
 			continue
 		}
 		if err1 != nil {
 			return Link{}, err1
 		}
-		return Link{ID: id, Code: code, URL: url}, nil
+
+		res := Link{ID: id, Code: code, URL: url}
+		return res, nil
 	}
 	return Link{}, ErrNoFreeCode
-}
-func (s *LinkService) Resolve(ctx context.Context, code string) (string, error) {
-	url, err := s.repo.FindURL(ctx, code)
-	if errors.Is(err, repository.ErrNotFound) {
-		return "", ErrNotFound
-	}
-	if err != nil {
-		return "", err
-	}
-	return url, nil
-}
-func generateCode(n int) (string, error) {
-	res := make([]byte, n)
-
-	_, err := rand.Read(res)
-	if err != nil {
-		return "", err
-	}
-
-	for i := range res {
-		res[i] = codeChars[int(res[i])%len(codeChars)]
-	}
-
-	return string(res), nil
 }

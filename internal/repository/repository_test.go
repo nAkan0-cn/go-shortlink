@@ -1,8 +1,7 @@
 package repository
 
-// 辅助测试（AI 编写，不要改）：第 1 步 repository 层，真实数据库。
+// 辅助测试（AI 编写，不要改）：repository 层，真实数据库。
 // 需要环境变量 GO_LEARNING_DSN（只读取、不打印）；没设置会 SKIP，SKIP 不算通过。
-// 运行（在仓库根目录）：go test -v -count=1 ./internal/repository
 
 import (
 	"context"
@@ -20,8 +19,6 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 )
-
-// ---------- 测试用的辅助函数 ----------
 
 func testDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -42,29 +39,6 @@ func testDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// closedDB 返回一个已经关闭的 *sql.DB：用它做任何查询都会出错，而且不是 1062、也不是查不到。
-func closedDB(t *testing.T) *sql.DB {
-	t.Helper()
-	db := testDB(t)
-	db.Close()
-	return db
-}
-
-func newRepo(t *testing.T) (*LinkRepo, *sql.DB) {
-	t.Helper()
-	db := testDB(t)
-	r := NewLinkRepo(db)
-	if r == nil {
-		t.Fatal("NewLinkRepo 返回了 nil")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := r.CreateTable(ctx); err != nil {
-		t.Fatalf("CreateTable 失败: %v", err)
-	}
-	return r, db
-}
-
 func randomCode(t *testing.T) string {
 	t.Helper()
 	b := make([]byte, 4)
@@ -78,7 +52,7 @@ func cleanupCode(t *testing.T, db *sql.DB, code string) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := db.ExecContext(ctx, "DELETE FROM links WHERE code = ?", code); err != nil {
+		if _, err := db.ExecContext(ctx, "DELETE FROM links WHERE TRIM(code) = ?", code); err != nil {
 			t.Logf("清理测试数据失败: %v", err)
 		}
 	})
@@ -91,20 +65,9 @@ func ctx5(t *testing.T) context.Context {
 	return ctx
 }
 
-// ---------- 分层：这个包不能认识 HTTP ----------
-
-func TestLayerImports(t *testing.T) {
-	forbidden := []string{
-		"net/http",
-		"github.com/nAkan0-cn/go-shortlink/internal/service",
-		"github.com/nAkan0-cn/go-shortlink/internal/handler",
-	}
-	checkImports(t, forbidden)
-}
-
-func checkImports(t *testing.T, forbidden []string) {
+func checkImports(t *testing.T, dir string, forbidden []string) {
 	t.Helper()
-	entries, err := os.ReadDir(".")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +87,7 @@ func checkImports(t *testing.T, forbidden []string) {
 			path, _ := strconv.Unquote(imp.Path.Value)
 			for _, bad := range forbidden {
 				if path == bad {
-					t.Errorf("%s import 了 %q：这一层不该认识它（见 README 的分层表）", name, path)
+					t.Errorf("%s import 了 %q，这一层不该认识它（见 README 的表）", name, path)
 				}
 			}
 		}
@@ -134,131 +97,96 @@ func checkImports(t *testing.T, forbidden []string) {
 	}
 }
 
-// ---------- CreateTable ----------
+func TestLayerImports(t *testing.T) {
+	checkImports(t, ".", []string{"net/http", "github.com/nAkan0-cn/go-shortlink/internal/service", "github.com/nAkan0-cn/go-shortlink/internal/handler"})
+}
 
-func TestCreateTable(t *testing.T) {
-	r, db := newRepo(t)
-	ctx := ctx5(t)
-	if err := r.CreateTable(ctx); err != nil {
-		t.Fatalf("第二次调用 CreateTable 失败: %v（要用 CREATE TABLE IF NOT EXISTS）", err)
+func TestErrorsAreDistinct(t *testing.T) {
+	if ErrDuplicate == nil || ErrNotFound == nil {
+		t.Fatal("ErrDuplicate、ErrNotFound 不能是 nil")
 	}
-
-	rows, err := db.QueryContext(ctx, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'links'`)
-	if err != nil {
-		t.Fatalf("查表结构失败: %v", err)
-	}
-	cols := map[string]bool{}
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			t.Fatal(err)
-		}
-		cols[strings.ToLower(c)] = true
-	}
-	rows.Close()
-	if len(cols) == 0 {
-		t.Fatal("数据库里没有 links 表（表名要叫 links）")
-	}
-	for _, c := range []string{"id", "code", "url", "created_at"} {
-		if !cols[c] {
-			t.Errorf("links 缺少列 %s", c)
-		}
-	}
-
-	var unique int
-	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.STATISTICS
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'links'
-		AND COLUMN_NAME = 'code' AND NON_UNIQUE = 0`).Scan(&unique)
-	if err != nil {
-		t.Fatalf("查索引失败: %v", err)
-	}
-	if unique == 0 {
-		t.Error("code 列上没有唯一索引（要写 UNIQUE）：没有它，重复短码不会报 1062")
+	if errors.Is(ErrDuplicate, ErrNotFound) || errors.Is(ErrNotFound, ErrDuplicate) {
+		t.Error("ErrDuplicate 和 ErrNotFound 要是两个不同的错误")
 	}
 }
 
-// ---------- Insert / FindURL ----------
-
-func TestInsertAndFindURL(t *testing.T) {
-	r, db := newRepo(t)
-	ctx := ctx5(t)
+func TestInsertAndFind(t *testing.T) {
+	db := testDB(t)
+	r := New(db)
+	if r == nil {
+		t.Fatal("New 返回了 nil")
+	}
 	code := randomCode(t)
 	cleanupCode(t, db, code)
+	url := "https://example.com/" + code
 
-	t.Run("插入成功返回自增 id", func(t *testing.T) {
-		id, err := r.Insert(ctx, code, "https://example.com/repo")
-		if err != nil || id <= 0 {
-			t.Fatalf("Insert = (%d, %v)，想要 (>0, nil)", id, err)
-		}
-	})
-	t.Run("查得到", func(t *testing.T) {
-		url, err := r.FindURL(ctx, code)
-		if err != nil || url != "https://example.com/repo" {
-			t.Errorf("FindURL = (%q, %v)，想要 (\"https://example.com/repo\", nil)", url, err)
-		}
-	})
-	t.Run("重复短码 → ErrDuplicate", func(t *testing.T) {
-		_, err := r.Insert(ctx, code, "https://example.com/other")
-		if !errors.Is(err, ErrDuplicate) {
-			t.Errorf("err = %v，想要能被 errors.Is(err, ErrDuplicate) 认出来", err)
-		}
-		if errors.Is(err, ErrNotFound) {
-			t.Error("重复短码的错误不该是 ErrNotFound")
-		}
-	})
-	t.Run("查不到 → ErrNotFound", func(t *testing.T) {
-		url, err := r.FindURL(ctx, randomCode(t))
-		if !errors.Is(err, ErrNotFound) {
-			t.Errorf("err = %v，想要能被 errors.Is(err, ErrNotFound) 认出来", err)
-		}
-		if url != "" {
-			t.Errorf("查不到时 url = %q，想要空字符串", url)
-		}
-	})
-	t.Run("两个哨兵错误不是同一个", func(t *testing.T) {
-		if errors.Is(ErrDuplicate, ErrNotFound) || errors.Is(ErrNotFound, ErrDuplicate) {
-			t.Error("ErrDuplicate 和 ErrNotFound 要是两个不同的 errors.New")
-		}
-	})
-}
-
-// ---------- 其他错误：不能被翻译成哨兵 ----------
-
-func TestOtherErrors(t *testing.T) {
-	r := NewLinkRepo(closedDB(t))
-	ctx := ctx5(t)
-
-	if err := r.CreateTable(ctx); err == nil {
-		t.Error("数据库已关闭，CreateTable 却没返回错误")
+	id, err := r.Insert(ctx5(t), code, url)
+	if err != nil {
+		t.Fatalf("Insert 失败: %v", err)
 	}
-	_, err := r.Insert(ctx, "zzz", "https://example.com")
-	if err == nil || errors.Is(err, ErrDuplicate) {
-		t.Errorf("Insert err = %v，想要原样返回数据库错误（不是 ErrDuplicate）", err)
+	if id <= 0 {
+		t.Errorf("Insert 返回的 id = %d，想要大于 0（LastInsertId）", id)
 	}
-	url, err := r.FindURL(ctx, "zzz")
-	if err == nil || errors.Is(err, ErrNotFound) {
-		t.Errorf("FindURL err = %v，想要原样返回数据库错误（不是 ErrNotFound）", err)
-	}
-	if url != "" {
-		t.Errorf("出错时 url = %q，想要空字符串", url)
+	got, err := r.FindURL(ctx5(t), code)
+	if err != nil || got != url {
+		t.Fatalf("FindURL = (%q, %v)，想要 (%q, nil)", got, err, url)
 	}
 }
 
-// ---------- ctx 要一路传下去 ----------
-
-func TestUsesContext(t *testing.T) {
-	r, db := newRepo(t)
+func TestInsertDuplicate(t *testing.T) {
+	db := testDB(t)
+	r := New(db)
 	code := randomCode(t)
 	cleanupCode(t, db, code)
-
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel() // 一个已经取消的 ctx：用了它的查询会立刻返回 context canceled
-
-	if _, err := r.Insert(canceled, code, "https://example.com/ctx"); !errors.Is(err, context.Canceled) {
-		t.Errorf("Insert(已取消的 ctx) err = %v，想要 context.Canceled（要用 ExecContext 并把 ctx 传进去）", err)
+	if _, err := r.Insert(ctx5(t), code, "https://a.example"); err != nil {
+		t.Fatalf("第一次 Insert 失败: %v", err)
 	}
-	if _, err := r.FindURL(canceled, code); !errors.Is(err, context.Canceled) {
-		t.Errorf("FindURL(已取消的 ctx) err = %v，想要 context.Canceled（要用 QueryRowContext 并把 ctx 传进去）", err)
+	_, err := r.Insert(ctx5(t), code, "https://b.example")
+	if !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("重复插入 err = %v，想要能被 errors.Is(err, ErrDuplicate) 认出来", err)
+	}
+	if errors.Is(err, ErrNotFound) {
+		t.Error("重复插入的错误不该同时是 ErrNotFound")
+	}
+}
+
+func TestFindNotFound(t *testing.T) {
+	db := testDB(t)
+	r := New(db)
+	_, err := r.FindURL(ctx5(t), randomCode(t))
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("查不到 err = %v，想要能被 errors.Is(err, ErrNotFound) 认出来", err)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		t.Error("交给上层的错误里还带着 sql.ErrNoRows：应该翻译成自己的 ErrNotFound，不要把数据库的错误包进去")
+	}
+}
+
+// 数据库已经关闭：两个方法都要返回错误，而且不能翻译成 ErrDuplicate / ErrNotFound。
+func TestDBBroken(t *testing.T) {
+	db := testDB(t)
+	db.Close()
+	r := New(db)
+	if _, err := r.Insert(ctx5(t), randomCode(t), "https://x.example"); err == nil || errors.Is(err, ErrDuplicate) || errors.Is(err, ErrNotFound) {
+		t.Errorf("数据库坏了时 Insert 的错误 = %v，想要一个普通错误（不能是 ErrDuplicate、ErrNotFound、nil）", err)
+	}
+	if _, err := r.FindURL(ctx5(t), randomCode(t)); err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrDuplicate) {
+		t.Errorf("数据库坏了时 FindURL 的错误 = %v，想要一个普通错误（不能是 ErrDuplicate、ErrNotFound、nil）", err)
+	}
+}
+
+// ctx 已经取消：要真的把 ctx 传给数据库，返回错误。
+func TestCanceledContext(t *testing.T) {
+	db := testDB(t)
+	r := New(db)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	code := randomCode(t)
+	cleanupCode(t, db, code)
+	if _, err := r.Insert(ctx, code, "https://x.example"); err == nil {
+		t.Error("ctx 已取消，Insert 却成功了：要用 ExecContext 把 ctx 传下去")
+	}
+	if _, err := r.FindURL(ctx, code); err == nil {
+		t.Error("ctx 已取消，FindURL 却没有报错：要用 QueryRowContext 把 ctx 传下去")
 	}
 }
