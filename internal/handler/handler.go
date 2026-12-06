@@ -30,6 +30,9 @@ func (h *Handler) Routes() *gin.Engine {
 	r.GET("/health", healthHandler(h))
 	r.POST("/shorten", createRandomLinkHandler(h))
 
+	r.NoRoute(noRouteHandler(h))
+	r.NoMethod(noMethodHandler(h))
+
 	return r
 
 }
@@ -37,6 +40,11 @@ func (h *Handler) Routes() *gin.Engine {
 type errorResponse struct {
 	Error string `json:"error"`
 }
+
+func writeError(c *gin.Context, status int, code string) {
+	c.JSON(status, errorResponse{Error: code})
+}
+
 type createRequest struct {
 	Code string `json:"code"`
 	Url  string `json:"url"`
@@ -53,28 +61,37 @@ type createRandomLinkRequest struct {
 	Url string `json:"url"`
 }
 
+func noRouteHandler(h *Handler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+
+		writeError(c, http.StatusNotFound, "not_found")
+	}
+}
+func noMethodHandler(h *Handler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		writeError(c, http.StatusMethodNotAllowed, "method_not_allowed")
+	}
+}
+
 func createRandomLinkHandler(h *Handler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 
 		cRlrq := createRandomLinkRequest{}
 		err := c.ShouldBindJSON(&cRlrq)
 		if err != nil {
-			eR := errorResponse{Error: "invalid_json"}
-			c.JSON(http.StatusBadRequest, eR)
+			writeError(c, http.StatusBadRequest, "invalid_json")
 			return
 		}
 
 		link, err1 := h.svc.Shorten(c.Request.Context(), cRlrq.Url)
 		if errors.Is(err1, service.ErrEmptyURL) {
-			eR := errorResponse{Error: "empty_url"}
-			c.JSON(http.StatusBadRequest, eR)
+			writeError(c, http.StatusBadRequest, "empty_url")
 			return
 		}
 
 		if err1 != nil {
 			log.Println(err1)
-			eR := errorResponse{Error: "internal_error"}
-			c.JSON(http.StatusInternalServerError, eR)
+			writeError(c, http.StatusInternalServerError, "internal_error")
 			return
 		}
 
@@ -95,29 +112,25 @@ func createLinkHandler(h *Handler) gin.HandlerFunc {
 		cRq := createRequest{}
 		err := c.ShouldBindJSON(&cRq)
 		if err != nil {
-			eR := errorResponse{Error: "invalid_json"}
-			c.JSON(http.StatusBadRequest, eR)
+			writeError(c, http.StatusBadRequest, "invalid_json")
 			return
 		}
 
 		link, err1 := h.svc.Create(c.Request.Context(), cRq.Code, cRq.Url)
 
 		if errors.Is(err1, service.ErrEmptyField) {
-			eR := errorResponse{Error: "empty_field"}
-			c.JSON(http.StatusBadRequest, eR)
+			writeError(c, http.StatusBadRequest, "empty_field")
 			return
 		}
 
 		if errors.Is(err1, service.ErrCodeExists) {
-			eR := errorResponse{Error: "code_exists"}
-			c.JSON(http.StatusConflict, eR)
+			writeError(c, http.StatusConflict, "code_exists")
 			return
 		}
 
 		if err1 != nil {
 			log.Println(err1)
-			eR := errorResponse{Error: "internal_error"}
-			c.JSON(http.StatusInternalServerError, eR)
+			writeError(c, http.StatusInternalServerError, "internal_error")
 			return
 		}
 
@@ -132,15 +145,13 @@ func redirectHandler(h *Handler) gin.HandlerFunc {
 		url, err := h.svc.Resolve(c.Request.Context(), code)
 
 		if errors.Is(err, service.ErrNotFound) {
-			eR := errorResponse{Error: "not_found"}
-			c.JSON(http.StatusNotFound, eR)
+			writeError(c, http.StatusNotFound, "not_found")
 			return
 		}
 
 		if err != nil {
-			eR := errorResponse{Error: "internal_error"}
 			log.Println(err)
-			c.JSON(http.StatusInternalServerError, eR)
+			writeError(c, http.StatusInternalServerError, "internal_error")
 			return
 		}
 

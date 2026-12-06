@@ -15,12 +15,29 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
-func openDB() (*sql.DB, error) {
-	dsn := os.Getenv("GO_LEARNING_DSN")
-	if dsn == "" {
-		err := errors.New("empty_dsn")
-		return nil, err
+var errEmptyDSN = errors.New("empty_dsn")
+
+type config struct {
+	Addr string // 监听地址
+	DSN  string // 数据库连接串
+}
+
+func loadConfig() (config, error) {
+	res := config{}
+	res.Addr = os.Getenv("SHORTLINK_ADDR")
+	res.DSN = os.Getenv("GO_LEARNING_DSN")
+
+	if res.Addr == "" {
+		res.Addr = "127.0.0.1:8080"
 	}
+
+	if res.DSN == "" {
+		return config{}, errEmptyDSN
+	}
+	return res, nil
+}
+
+func openDB(dsn string) (*sql.DB, error) {
 
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
@@ -39,27 +56,26 @@ func openDB() (*sql.DB, error) {
 }
 
 func main() {
-	dsn := os.Getenv("GO_LEARNING_DSN")
-	if dsn == "" {
-		err := errors.New("empty_dsn")
-		log.Println(err)
-	}
-	db, err := openDB()
+	cF, err := loadConfig()
 	if err != nil {
 		log.Fatal(err)
+	}
+	db, err1 := openDB(cF.DSN)
+	if err1 != nil {
+		log.Fatal(err1)
 	}
 
 	repo := repository.New(db)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	err1 := repo.CreateTable(ctx)
-	if err1 != nil {
-		log.Fatal(err1)
+	err2 := repo.CreateTable(ctx)
+	if err2 != nil {
+		log.Fatal(err2)
 	}
 	svc := service.New(repo)
 	hdr := handler.New(svc)
 	mx := hdr.Routes()
 
-	log.Println(http.ListenAndServe("127.0.0.1:8080", mx))
+	log.Println(http.ListenAndServe(cF.Addr, mx))
 }
