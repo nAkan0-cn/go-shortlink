@@ -1,8 +1,7 @@
 package main
 
-// 辅助测试（AI 编写，不要改）：工程 ③ 第 3 步——配置走环境变量。
-// 第 3 步跑：go test -count=1 -v ./cmd/server
-// 测试里用 t.Setenv 临时设一个假的值，测完自动改回去，不会读到、也不会改你电脑上真的 GO_LEARNING_DSN。
+// 测试 loadConfig：监听地址的默认值、从环境变量读取、DSN 为空时报 errEmptyDSN；并检查 os.Getenv 只在 loadConfig 里出现。
+// 用 t.Setenv 设临时的假值，测完自动恢复，不影响真实环境变量。（测试由 AI 辅助编写）
 
 import (
 	"errors"
@@ -97,6 +96,6 @@ func TestGetenvOnlyInLoadConfig(t *testing.T) {
 		}
 	}
 	if !sawOpenDB {
-		t.Error("没找到 openDB（第 3 步只改它的参数，不要删掉）")
+		t.Error("没找到 openDB")
 	}
 }

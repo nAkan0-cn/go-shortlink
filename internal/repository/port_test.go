@@ -1,8 +1,6 @@
 package repository
 
-// 辅助测试（AI 编写，不要改）：12/6 移植 CreateTable。真实数据库，需要 GO_LEARNING_DSN（只读取、不打印）。
-// 第 4 步跑：go test -count=1 -run CreateTable -v ./internal/repository
-// 表名是 links，CREATE TABLE IF NOT EXISTS 遇到已有的表什么都不做，不会动里面的数据。
+// 测试 CreateTable：可以重复执行，且 code 列上有唯一索引。需要 GO_LEARNING_DSN（真实数据库）。（测试由 AI 辅助编写）
 
 import (
 	"testing"

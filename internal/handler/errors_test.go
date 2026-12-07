@@ -1,8 +1,7 @@
 package handler
 
-// 辅助测试（AI 编写，不要改）：工程 ③ 第 1、2 步——统一错误响应（不连数据库）。
-// 第 1 步跑：go test -count=1 -run "WriteError|OnlyInWriteError" -v ./internal/handler
-// 第 2 步跑：go test -count=1 -run "NoRoute|NoMethod" -v ./internal/handler
+// 测试统一错误响应：writeError 的输出格式、errorResponse 只在 writeError 里构造，
+// 以及路径不存在（NoRoute）、方法不对（NoMethod）时也返回 JSON。不连数据库。（测试由 AI 辅助编写）
 
 import (
 	"go/ast"
@@ -13,7 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 第 1 步：writeError 自己能单独用。
+// writeError 自己能单独用。
 func TestWriteError(t *testing.T) {
 	cases := []struct {
 		status int
@@ -31,7 +30,7 @@ func TestWriteError(t *testing.T) {
 	}
 }
 
-// 第 1 步："统一"的意思是：errorResponse{...} 只在 writeError 里出现一次，别的处理函数都调 writeError。
+// "统一"的意思是：errorResponse{...} 只在 writeError 里出现一次，别的处理函数都调 writeError。
 func TestErrorResponseOnlyInWriteError(t *testing.T) {
 	found := false
 	for _, f := range parseHandlerFiles(t) {
@@ -59,11 +58,11 @@ func TestErrorResponseOnlyInWriteError(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("没找到 func writeError(c *gin.Context, status int, code string)（见 README 第 1 步）")
+		t.Fatal("没找到 func writeError(c *gin.Context, status int, code string)")
 	}
 }
 
-// 第 2 步：没有这条路由 → 404，正文也是 JSON。
+// 没有这条路由 → 404，正文也是 JSON。
 func TestNoRouteJSON(t *testing.T) {
 	r := newRouter(t, &stubStore{})
 	for _, p := range []string{"/nope", "/links/abc", "/s"} {
@@ -71,7 +70,7 @@ func TestNoRouteJSON(t *testing.T) {
 	}
 }
 
-// 第 2 步：路由在、方法不对 → 405，正文也是 JSON。
+// 路由在、方法不对 → 405，正文也是 JSON。
 func TestNoMethodJSON(t *testing.T) {
 	r := newRouter(t, &stubStore{})
 	cases := []struct{ method, path string }{

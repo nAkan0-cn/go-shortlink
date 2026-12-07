@@ -1,11 +1,7 @@
 package handler
 
-// 辅助测试（AI 编写，不要改）：handler 层换成 Gin 之后的测试。
-// 不连数据库：service 现在依赖 LinkStore 接口，这里用一个"桩存储"（stubStore）代替真 repository，
-// 想让它返回什么就返回什么（和你 12/3 写的 fakeStore 一个意思）。
-//
-// 第 1 步跑：go test -count=1 -run "Imports|Gin|Create|Redirect|Method" -v ./internal/handler
-// 第 2 步跑：go test -count=1 -run Logger -v ./internal/handler
+// handler 层测试：路由、请求解析、错误码映射、访问日志中间件。
+// 不连数据库：用桩存储（stubStore）实现 service.LinkStore，按需要返回结果或错误。（测试由 AI 辅助编写）
 
 import (
 	"bytes"
@@ -168,7 +164,7 @@ func TestRoutesUsesGin(t *testing.T) {
 			found = true
 			res := fn.Type.Results
 			if fn.Type.Params.NumFields() != 0 || res == nil || len(res.List) != 1 || !isGinType(res.List[0].Type, "Engine", true) {
-				t.Errorf("Routes 的签名要是 func (h *Handler) Routes() *gin.Engine（见 README 第 1 步）")
+				t.Errorf("Routes 的签名要是 func (h *Handler) Routes() *gin.Engine")
 			}
 		}
 	}
@@ -238,12 +234,12 @@ func TestWrongMethod(t *testing.T) {
 	r := newRouter(t, &stubStore{url: "https://a.example"})
 	for _, c := range []struct{ method, path string }{{"GET", "/links"}, {"POST", "/s/abc"}} {
 		if rec := serve(r, c.method, c.path, ""); rec.Code != 405 {
-			t.Errorf("%s %s 状态码 = %d，想要 405（见 README：HandleMethodNotAllowed）", c.method, c.path, rec.Code)
+			t.Errorf("%s %s 状态码 = %d，想要 405", c.method, c.path, rec.Code)
 		}
 	}
 }
 
-// 第 2 步：日志中间件。
+// 日志中间件。
 func TestLogger(t *testing.T) {
 	found := false
 	for _, f := range parseHandlerFiles(t) {
@@ -255,12 +251,12 @@ func TestLogger(t *testing.T) {
 			found = true
 			res := fn.Type.Results
 			if fn.Type.Params.NumFields() != 0 || res == nil || len(res.List) != 1 || !isGinType(res.List[0].Type, "HandlerFunc", false) {
-				t.Errorf("Logger 的签名要是 func Logger() gin.HandlerFunc（见 README 第 2 步）")
+				t.Errorf("Logger 的签名要是 func Logger() gin.HandlerFunc")
 			}
 		}
 	}
 	if !found {
-		t.Fatal("没找到 func Logger() gin.HandlerFunc（见 README 第 2 步）")
+		t.Fatal("没找到 func Logger() gin.HandlerFunc")
 	}
 
 	var buf bytes.Buffer

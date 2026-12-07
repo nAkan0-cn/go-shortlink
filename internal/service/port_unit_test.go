@@ -1,8 +1,6 @@
 package service
 
-// 辅助测试（AI 编写，不要改）：12/6 移植 Shorten（自动生成短码，重复就重试）。不连数据库。
-// 第 2 步跑：go test -count=1 -run "Shorten|Generate|PortErrors" -v ./internal/service
-// 第 2 步没写完之前，这个文件会编译不过（用到了 gen、maxTry、ErrEmptyURL、ErrNoFreeCode、generateCode），属于正常。
+// 测试 Shorten（自动生成短码、唯一索引冲突时重试）和 generateCode。用假存储，不连数据库。（测试由 AI 辅助编写）
 
 import (
 	"context"

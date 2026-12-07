@@ -1,7 +1,6 @@
 package service
 
-// 辅助测试（AI 编写，不要改）：service 层，真实数据库（经过 repository）。
-// 需要环境变量 GO_LEARNING_DSN（只读取、不打印）；没设置会 SKIP，SKIP 不算通过。
+// service 层测试，经过真实的 repository 连数据库：需要环境变量 GO_LEARNING_DSN，没设置时跳过。（测试由 AI 辅助编写）
 
 import (
 	"context"
@@ -26,7 +25,7 @@ func testDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("GO_LEARNING_DSN")
 	if dsn == "" {
-		t.Skip("未设置 GO_LEARNING_DSN：跳过真实数据库测试（SKIP 不算通过）")
+		t.Skip("未设置 GO_LEARNING_DSN：跳过真实数据库测试")
 	}
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
@@ -114,7 +113,7 @@ func TestLayerImports(t *testing.T) {
 			path, _ := strconv.Unquote(imp.Path.Value)
 			for _, bad := range forbidden {
 				if path == bad {
-					t.Errorf("%s import 了 %q，service 不该认识它（见 README 的表）", name, path)
+					t.Errorf("%s import 了 %q，service 不该认识它", name, path)
 				}
 			}
 		}

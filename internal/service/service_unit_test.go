@@ -1,7 +1,6 @@
 package service
 
-// 辅助测试（AI 编写，不要改）：用假的存储测 service，不连数据库，不需要 GO_LEARNING_DSN。
-// 测试函数名都带 Unit：go test -count=1 -run Unit -v ./internal/service
+// service 层单元测试：用假存储，不连数据库。（测试由 AI 辅助编写）
 
 import (
 	"context"

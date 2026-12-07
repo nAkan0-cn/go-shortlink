@@ -1,8 +1,6 @@
 package handler
 
-// 辅助测试（AI 编写，不要改）：12/6 移植 /health 和 /shorten（用 handler_test.go 里的 stubStore，不连数据库）。
-// 第 1 步跑：go test -count=1 -run Health -v ./internal/handler
-// 第 3 步跑：go test -count=1 -run Shorten -v ./internal/handler
+// 测试 GET /health 和 POST /shorten（用 handler_test.go 里的 stubStore，不连数据库）。（测试由 AI 辅助编写）
 
 import (
 	"errors"
