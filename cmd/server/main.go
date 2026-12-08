@@ -47,6 +47,10 @@ func openDB(dsn string) (*sql.DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
+	db.SetMaxOpenConns(50)                 //最多 50 个连接
+	db.SetMaxIdleConns(50)                 //备用连接最多留 50 个
+	db.SetConnMaxLifetime(5 * time.Minute) //每个连接最多用 5 分钟
+
 	err1 := db.PingContext(ctx)
 	if err1 != nil {
 		db.Close()
