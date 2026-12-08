@@ -99,3 +99,29 @@ func TestGetenvOnlyInLoadConfig(t *testing.T) {
 		t.Error("没找到 openDB")
 	}
 }
+
+// ───────── 12/8 第 5 步：Redis 地址（测试由 AI 辅助编写） ─────────
+
+func TestLoadConfigRedisAddrDefault(t *testing.T) {
+	t.Setenv("GO_LEARNING_DSN", fakeDSN)
+	t.Setenv("SHORTLINK_REDIS_ADDR", "")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig 返回错误 %v，想要 nil", err)
+	}
+	if cfg.RedisAddr != "127.0.0.1:6379" {
+		t.Errorf("SHORTLINK_REDIS_ADDR 没设时 cfg.RedisAddr = %q，想要默认值 \"127.0.0.1:6379\"", cfg.RedisAddr)
+	}
+}
+
+func TestLoadConfigRedisAddrFromEnv(t *testing.T) {
+	t.Setenv("GO_LEARNING_DSN", fakeDSN)
+	t.Setenv("SHORTLINK_REDIS_ADDR", "127.0.0.1:6380")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig 返回错误 %v，想要 nil", err)
+	}
+	if cfg.RedisAddr != "127.0.0.1:6380" {
+		t.Errorf("设了 SHORTLINK_REDIS_ADDR=127.0.0.1:6380，cfg.RedisAddr 却是 %q", cfg.RedisAddr)
+	}
+}

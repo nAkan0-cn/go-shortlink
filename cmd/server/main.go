@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/nAkan0-cn/go-shortlink/internal/cache"
 	"github.com/nAkan0-cn/go-shortlink/internal/handler"
 	"github.com/nAkan0-cn/go-shortlink/internal/repository"
 	"github.com/nAkan0-cn/go-shortlink/internal/service"
+	"github.com/redis/go-redis/v9"
 	"log"
 	"net/http"
 	"os"
@@ -18,17 +20,23 @@ import (
 var errEmptyDSN = errors.New("empty_dsn")
 
 type config struct {
-	Addr string // 监听地址
-	DSN  string // 数据库连接串
+	Addr      string // 监听地址
+	DSN       string // 数据库连接串
+	RedisAddr string
 }
 
 func loadConfig() (config, error) {
 	res := config{}
 	res.Addr = os.Getenv("SHORTLINK_ADDR")
 	res.DSN = os.Getenv("GO_LEARNING_DSN")
+	res.RedisAddr = os.Getenv("SHORTLINK_REDIS_ADDR")
 
 	if res.Addr == "" {
 		res.Addr = "127.0.0.1:8080"
+	}
+
+	if res.RedisAddr == "" {
+		res.RedisAddr = "127.0.0.1:6379"
 	}
 
 	if res.DSN == "" {
@@ -77,7 +85,24 @@ func main() {
 	if err2 != nil {
 		log.Fatal(err2)
 	}
-	svc := service.New(repo)
+
+	rdb := redis.NewClient(&redis.Options{Addr: cF.RedisAddr, DialTimeout: 200 * time.Millisecond, ReadTimeout: 200 * time.Millisecond, WriteTimeout: 200 * time.Millisecond})
+
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 1*time.Second)
+	defer cancel1()
+
+	err3 := rdb.Ping(ctx1).Err()
+
+	var res service.LinkStore
+
+	if err3 != nil {
+		log.Println("redis 连不上，先不用缓存:", err3)
+		res = repo
+	} else {
+		res = cache.New(repo, rdb, "shortlink:s:")
+	}
+
+	svc := service.New(res)
 	hdr := handler.New(svc)
 	mx := hdr.Routes()
 
