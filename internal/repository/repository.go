@@ -35,9 +35,22 @@ func (r *Repo) CreateTable(ctx context.Context) error {
 		"id BIGINT PRIMARY KEY AUTO_INCREMENT,"+
 		"code VARCHAR(16) NOT NULL UNIQUE,"+
 		"url VARCHAR(2048) NOT NULL,"+
-		"created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"+
+		"created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"+
+		"clicks BIGINT NOT NULL DEFAULT 0"+
 		");")
-	return err
+
+	if err != nil {
+		return err
+	}
+
+	_, err1 := r.dataBase.ExecContext(ctx, "ALTER TABLE links ADD COLUMN clicks BIGINT NOT NULL DEFAULT 0")
+
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err1, &mysqlErr) && mysqlErr.Number == 1060 {
+		return nil
+	}
+
+	return err1
 }
 
 func (r *Repo) Insert(ctx context.Context, code, url string) (int64, error) {
@@ -74,4 +87,42 @@ func (r *Repo) FindURL(ctx context.Context, code string) (string, error) {
 	}
 
 	return url, nil
+}
+
+// IncrClicks：这个 code 的点击数 +1；表里没有这个 code 时返回 ErrNotFound。
+func (r *Repo) IncrClicks(ctx context.Context, code string) error {
+
+	result, err := r.dataBase.ExecContext(ctx, "UPDATE links SET clicks = clicks + 1 WHERE code = ?", code)
+
+	if err != nil {
+		return err
+	}
+
+	n, err := result.RowsAffected()
+
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// FindClicks：查这个 code 的点击数；没有这个 code 时返回 ErrNotFound。
+func (r *Repo) FindClicks(ctx context.Context, code string) (int64, error) {
+	result := r.dataBase.QueryRowContext(ctx, "SELECT clicks FROM links WHERE code = ?", code)
+
+	clicks := 0
+	err := result.Scan(&clicks)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+
+	if err != nil {
+		return 0, err
+	}
+
+	return int64(clicks), nil
 }

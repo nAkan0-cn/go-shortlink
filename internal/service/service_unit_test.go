@@ -34,6 +34,11 @@ func (s *aiStore) FindURL(ctx context.Context, code string) (string, error) {
 	return s.url, s.err
 }
 
+// 点击计数的两个方法（不计入 calls）。
+func (s *aiStore) IncrClicks(ctx context.Context, code string) error { return nil }
+
+func (s *aiStore) FindClicks(ctx context.Context, code string) (int64, error) { return 0, nil }
+
 // 编译期检查：真的 repository 和假存储都要能当 LinkStore 用。
 var (
 	_ LinkStore = (*repository.Repo)(nil)

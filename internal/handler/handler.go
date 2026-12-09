@@ -26,6 +26,7 @@ func (h *Handler) Routes() *gin.Engine {
 	r.GET("/s/:code", redirectHandler(h))
 	r.GET("/health", healthHandler(h))
 	r.POST("/shorten", createRandomLinkHandler(h))
+	r.GET("/stats/:code", getClicksHandler(h))
 
 	r.NoRoute(noRouteHandler(h))
 	r.NoMethod(noMethodHandler(h))
@@ -56,6 +57,10 @@ type healthResponse struct {
 }
 type createRandomLinkRequest struct {
 	Url string `json:"url"`
+}
+type getClicksHandlerResponse struct {
+	Code   string `json:"code"`
+	Clicks int64  `json:"clicks"`
 }
 
 func noRouteHandler(h *Handler) gin.HandlerFunc {
@@ -153,5 +158,25 @@ func redirectHandler(h *Handler) gin.HandlerFunc {
 		}
 
 		c.Redirect(http.StatusFound, url)
+	}
+}
+func getClicksHandler(h *Handler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		code := c.Param("code")
+		counts, err := h.svc.Clicks(c.Request.Context(), code)
+
+		if errors.Is(err, service.ErrNotFound) {
+			writeError(c, http.StatusNotFound, "not_found")
+			return
+		}
+
+		if err != nil {
+			log.Println(err)
+			writeError(c, http.StatusInternalServerError, "internal_error")
+			return
+		}
+
+		gcR := getClicksHandlerResponse{Code: code, Clicks: counts}
+		c.JSON(http.StatusOK, gcR)
 	}
 }

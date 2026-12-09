@@ -100,7 +100,7 @@ func TestGetenvOnlyInLoadConfig(t *testing.T) {
 	}
 }
 
-// ───────── 12/8 第 5 步：Redis 地址（测试由 AI 辅助编写） ─────────
+// ───────── Redis 地址 ─────────
 
 func TestLoadConfigRedisAddrDefault(t *testing.T) {
 	t.Setenv("GO_LEARNING_DSN", fakeDSN)

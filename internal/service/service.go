@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"github.com/nAkan0-cn/go-shortlink/internal/repository"
+	"log"
 	"strings"
 )
 
@@ -19,6 +20,8 @@ var ErrNoFreeCode = errors.New("no_free_code")
 type LinkStore interface {
 	Insert(ctx context.Context, code, url string) (int64, error)
 	FindURL(ctx context.Context, code string) (string, error)
+	IncrClicks(ctx context.Context, code string) error
+	FindClicks(ctx context.Context, code string) (int64, error)
 }
 
 type Link struct {
@@ -94,6 +97,11 @@ func (s *Service) Resolve(ctx context.Context, code string) (string, error) {
 		return "", err
 	}
 
+	err1 := s.repo.IncrClicks(ctx, code)
+	if err1 != nil {
+		log.Println(err1)
+	}
+
 	return url, nil
 }
 func (s *Service) Shorten(ctx context.Context, url string) (Link, error) {
@@ -121,4 +129,18 @@ func (s *Service) Shorten(ctx context.Context, url string) (Link, error) {
 		return res, nil
 	}
 	return Link{}, ErrNoFreeCode
+}
+
+// Clicks 查这个短码的点击数；查不到返回 ErrNotFound。
+func (s *Service) Clicks(ctx context.Context, code string) (int64, error) {
+
+	count, err := s.repo.FindClicks(ctx, code)
+	if errors.Is(err, repository.ErrNotFound) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
 }

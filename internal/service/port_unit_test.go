@@ -38,6 +38,11 @@ func (s *portStore) FindURL(ctx context.Context, code string) (string, error) {
 	return "", errors.New("Shorten 不应该调用 FindURL")
 }
 
+// 点击计数的两个方法（Shorten 用不到）。
+func (s *portStore) IncrClicks(ctx context.Context, code string) error { return nil }
+
+func (s *portStore) FindClicks(ctx context.Context, code string) (int64, error) { return 0, nil }
+
 // portGen：按顺序吐出给定的短码；用完以后吐 "zzzzzz"。calls 记录被调用了几次。
 func portGen(codes ...string) (func() (string, error), *int) {
 	calls := 0

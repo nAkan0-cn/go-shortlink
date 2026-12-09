@@ -9,10 +9,13 @@ import (
 )
 
 type fakeStore struct {
-	InsertId    int64
-	InsertError error
-	FindUrl     string
-	FindError   error
+	InsertId        int64
+	InsertError     error
+	FindUrl         string
+	FindError       error
+	IncrClicksError error
+	FindClicksCount int64
+	FindClicksError error
 }
 
 func (f *fakeStore) Insert(ctx context.Context, code, url string) (int64, error) {
@@ -21,6 +24,14 @@ func (f *fakeStore) Insert(ctx context.Context, code, url string) (int64, error)
 
 func (f *fakeStore) FindURL(ctx context.Context, code string) (string, error) {
 	return f.FindUrl, f.FindError
+}
+
+func (f *fakeStore) IncrClicks(ctx context.Context, code string) error {
+	return f.IncrClicksError
+}
+
+func (f *fakeStore) FindClicks(ctx context.Context, code string) (int64, error) {
+	return f.FindClicksCount, f.FindClicksError
 }
 
 func TestCreateWrappedDuplicate(t *testing.T) {

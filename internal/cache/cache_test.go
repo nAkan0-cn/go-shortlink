@@ -2,8 +2,6 @@ package cache
 
 // 测试 CachedStore（cache-aside）：用一个会数调用次数的假存储代替 MySQL，Redis 用本机 127.0.0.1:6379 的第 15 号库。
 // 每个测试的 key 都带 "tutor:test:<测试名>:" 前缀，测完只删自己的 key；本机 Redis 没开就跳过。（测试由 AI 辅助编写）
-//
-// 跑某一步：go test ./internal/cache -run Step1 -v （Step2、Step3、Step4 同理）
 
 import (
 	"context"
@@ -22,10 +20,35 @@ type fakeStore struct {
 	errs    map[string]error // 查这些 code 时返回指定的错误（模拟数据库出错）
 	finds   int
 	inserts int
+	// 点击计数
+	clicks     map[string]int64
+	incrErr    error // 不为 nil 时 IncrClicks 一律返回它
+	incrs      int
+	findClicks int
 }
 
 func newFake() *fakeStore {
-	return &fakeStore{urls: map[string]string{"abc": "https://go.dev"}, errs: map[string]error{}}
+	return &fakeStore{urls: map[string]string{"abc": "https://go.dev"}, errs: map[string]error{}, clicks: map[string]int64{}}
+}
+
+func (f *fakeStore) IncrClicks(ctx context.Context, code string) error {
+	f.incrs++
+	if f.incrErr != nil {
+		return f.incrErr
+	}
+	if _, ok := f.urls[code]; !ok {
+		return repository.ErrNotFound
+	}
+	f.clicks[code]++
+	return nil
+}
+
+func (f *fakeStore) FindClicks(ctx context.Context, code string) (int64, error) {
+	f.findClicks++
+	if _, ok := f.urls[code]; !ok {
+		return 0, repository.ErrNotFound
+	}
+	return f.clicks[code], nil
 }
 
 func (f *fakeStore) Insert(ctx context.Context, code, url string) (int64, error) {
@@ -67,9 +90,9 @@ func testRedis(t *testing.T) (*redis.Client, string) {
 	return rdb, prefix
 }
 
-// ───────── 第 1 步：没命中查库并写回、命中不查库、Insert 交给底层 ─────────
+// ───────── 没命中查库并写回、命中不查库、Insert 交给底层 ─────────
 
-func TestStep1_MissThenHit(t *testing.T) {
+func TestMissThenHit(t *testing.T) {
 	rdb, prefix := testRedis(t)
 	f := newFake()
 	c := New(f, rdb, prefix)
@@ -96,7 +119,7 @@ func TestStep1_MissThenHit(t *testing.T) {
 	}
 }
 
-func TestStep1_InsertPassThrough(t *testing.T) {
+func TestInsertPassThrough(t *testing.T) {
 	rdb, prefix := testRedis(t)
 	f := newFake()
 	c := New(f, rdb, prefix)
@@ -110,7 +133,7 @@ func TestStep1_InsertPassThrough(t *testing.T) {
 	}
 }
 
-func TestStep1_TTL(t *testing.T) {
+func TestTTL(t *testing.T) {
 	rdb, prefix := testRedis(t)
 	c := New(newFake(), rdb, prefix)
 	ctx := context.Background()
@@ -130,9 +153,9 @@ func TestStep1_TTL(t *testing.T) {
 	}
 }
 
-// ───────── 第 2 步：查不到的写空值（防穿透）；数据库别的错误不缓存 ─────────
+// ───────── 查不到的写空值（防穿透）；数据库别的错误不缓存 ─────────
 
-func TestStep2_NotFoundCached(t *testing.T) {
+func TestNotFoundCached(t *testing.T) {
 	rdb, prefix := testRedis(t)
 	f := newFake()
 	c := New(f, rdb, prefix)
@@ -160,7 +183,7 @@ func TestStep2_NotFoundCached(t *testing.T) {
 	}
 }
 
-func TestStep2_OtherErrorNotCached(t *testing.T) {
+func TestOtherErrorNotCached(t *testing.T) {
 	rdb, prefix := testRedis(t)
 	f := newFake()
 	errBoom := errors.New("db boom")
@@ -181,9 +204,9 @@ func TestStep2_OtherErrorNotCached(t *testing.T) {
 	}
 }
 
-// ───────── 第 3 步：Redis 出故障时降级查库，请求照样成功 ─────────
+// ───────── Redis 出故障时降级查库，请求照样成功 ─────────
 
-func TestStep3_RedisDown(t *testing.T) {
+func TestRedisDown(t *testing.T) {
 	// 端口 1 上没有 Redis：模拟 Redis 挂了。
 	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 200 * time.Millisecond, MaxRetries: -1})
 	defer rdb.Close()
@@ -204,9 +227,9 @@ func TestStep3_RedisDown(t *testing.T) {
 	}
 }
 
-// ───────── 第 4 步：过期时间加随机值（防雪崩） ─────────
+// ───────── 过期时间加随机值（防雪崩） ─────────
 
-func TestStep4_TTLJitter(t *testing.T) {
+func TestTTLJitter(t *testing.T) {
 	rdb, prefix := testRedis(t)
 	f := newFake()
 	codes := []string{"j1", "j2", "j3", "j4", "j5", "j6"}

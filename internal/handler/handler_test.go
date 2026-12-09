@@ -39,6 +39,23 @@ type stubStore struct {
 	findErr error
 	gotCode string // 记下 service 传进来的 code，用来检查路径参数取对了没有
 	gotURL  string
+	// 点击计数
+	incrs      int    // IncrClicks 被调了几次
+	incrCode   string // IncrClicks 收到的 code
+	clicks     int64  // FindClicks 返回的点击数
+	clicksErr  error  // FindClicks 返回的错误
+	clicksCode string // FindClicks 收到的 code
+}
+
+func (s *stubStore) IncrClicks(ctx context.Context, code string) error {
+	s.incrs++
+	s.incrCode = code
+	return nil
+}
+
+func (s *stubStore) FindClicks(ctx context.Context, code string) (int64, error) {
+	s.clicksCode = code
+	return s.clicks, s.clicksErr
 }
 
 func (s *stubStore) Insert(ctx context.Context, code, url string) (int64, error) {
