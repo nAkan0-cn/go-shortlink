@@ -126,3 +126,26 @@ func (r *Repo) FindClicks(ctx context.Context, code string) (int64, error) {
 
 	return int64(clicks), nil
 }
+
+func (r *Repo) AddClicks(ctx context.Context, code string, n int64) error {
+
+	if n <= 0 {
+		return nil
+	}
+
+	res, err := r.dataBase.ExecContext(ctx, "UPDATE links SET clicks = clicks + ? WHERE code = ?", n, code)
+
+	if err != nil {
+		return err
+	}
+
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+
+	return nil
+}

@@ -12,18 +12,20 @@ import (
 	"time"
 )
 
-// Store 是被包在里面的底层存储（方法和 service.LinkStore 一样）。
+// Store 是被包在里面的底层存储
 type Store interface {
 	Insert(ctx context.Context, code, url string) (int64, error)
 	FindURL(ctx context.Context, code string) (string, error)
 	IncrClicks(ctx context.Context, code string) error
 	FindClicks(ctx context.Context, code string) (int64, error)
+	AddClicks(ctx context.Context, code string, n int64) error
 }
 
 const (
-	baseTTL = 10 * time.Minute // 正常写回的过期时间
-	jitter  = time.Minute      // 写回时再加 0～1 分钟随机，避免大量 key 同时过期（雪崩）
-	nullTTL = time.Minute      // 查不到的短码写空值，空值的过期时间（防缓存穿透）
+	baseTTL    = 10 * time.Minute // 正常写回的过期时间
+	jitter     = time.Minute      // 写回时再加 0～1 分钟随机，避免大量 key 同时过期（雪崩）
+	nullTTL    = time.Minute      // 查不到的短码写空值，空值的过期时间（防缓存穿透）
+	flushBatch = 1000             // 一轮最多取多少个短码
 )
 
 type CachedStore struct {
@@ -34,6 +36,12 @@ type CachedStore struct {
 
 func New(next Store, rdb *redis.Client, prefix string) *CachedStore {
 	return &CachedStore{next: next, rdb: rdb, prefix: prefix}
+}
+func (c *CachedStore) clickKey(code string) string {
+	return c.prefix + "clicks:" + code
+}
+func (c *CachedStore) dirtyKey() string {
+	return c.prefix + "clicks:dirty"
 }
 
 // Insert 不经过缓存，直接交给底层存储。
@@ -79,18 +87,89 @@ func (c *CachedStore) FindURL(ctx context.Context, code string) (string, error) 
 
 }
 
-// IncrClicks、FindClicks 不经过缓存（点击数一直在变），直接交给底层存储。
+// IncrClicks 先在 Redis 里攒，后台定时写回 MySQL；FindClicks 返回 MySQL 的数加上 Redis 里攒着的数
 
 func (c *CachedStore) IncrClicks(ctx context.Context, code string) error {
-	err := c.next.IncrClicks(ctx, code)
-	return err
+	_, err := c.rdb.Incr(ctx, c.clickKey(code)).Result()
+	if err != nil {
+		log.Println("redis incr:", err)
+		return c.next.IncrClicks(ctx, code)
+	}
+
+	err1 := c.rdb.SAdd(ctx, c.dirtyKey(), code).Err()
+	if err1 != nil {
+		log.Println(err1)
+	}
+	return nil
 }
 
 func (c *CachedStore) FindClicks(ctx context.Context, code string) (int64, error) {
-	count, err := c.next.FindClicks(ctx, code)
 
+	count, err := c.next.FindClicks(ctx, code)
 	if err != nil {
 		return 0, err
 	}
-	return count, nil
+	pending, err := c.rdb.Get(ctx, c.clickKey(code)).Int64()
+
+	if errors.Is(err, redis.Nil) {
+		return count, nil
+	}
+	if err != nil {
+		log.Println("redis get clicks:", err)
+		return count, nil
+	}
+
+	return count + pending, nil
+}
+
+// 把Redis中积攒的点击量写入到MySQL一轮，然后清空Redis中存储的原点击量
+func (c *CachedStore) FlushClicks(ctx context.Context) error {
+	codes, err := c.rdb.SPopN(ctx, c.dirtyKey(), flushBatch).Result()
+
+	if err != nil {
+		return err
+	}
+
+	for i := range codes {
+		n, err1 := c.rdb.GetSet(ctx, c.clickKey(codes[i]), 0).Int64()
+		if errors.Is(err1, redis.Nil) {
+			continue
+		}
+		if err1 != nil {
+			log.Println("redis getset:", err1)
+			c.rdb.SAdd(ctx, c.dirtyKey(), codes[i])
+			continue
+		}
+
+		err2 := c.next.AddClicks(ctx, codes[i], n)
+		if errors.Is(err2, repository.ErrNotFound) {
+			log.Println("flush clicks:", err2)
+			continue
+		}
+		if err2 != nil {
+			log.Println("flush clicks:", err2)
+			c.rdb.IncrBy(ctx, c.clickKey(codes[i]), n)
+			c.rdb.SAdd(ctx, c.dirtyKey(), codes[i])
+			continue
+		}
+	}
+	return nil
+}
+
+// 每隔interval写入MySQL一次，ctx取消后返回
+func (c *CachedStore) RunFlusher(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			err := c.FlushClicks(ctx)
+			if err != nil {
+				log.Println(err)
+			}
+		}
+	}
 }

@@ -99,7 +99,9 @@ func main() {
 		log.Println("redis 连不上，先不用缓存:", err3)
 		res = repo
 	} else {
-		res = cache.New(repo, rdb, "shortlink:s:")
+		cs := cache.New(repo, rdb, "shortlink:s:")
+		go cs.RunFlusher(context.Background(), 5*time.Second)
+		res = cs
 	}
 
 	svc := service.New(res)

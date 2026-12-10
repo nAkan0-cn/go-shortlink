@@ -6,6 +6,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,18 +21,24 @@ type fakeStore struct {
 	errs    map[string]error // 查这些 code 时返回指定的错误（模拟数据库出错）
 	finds   int
 	inserts int
-	// 点击计数
+	// 点击计数（mu 保护下面这几个字段：并发测试里多个 goroutine 可能同时调）
+	mu         sync.Mutex
 	clicks     map[string]int64
 	incrErr    error // 不为 nil 时 IncrClicks 一律返回它
 	incrs      int
 	findClicks int
+	added      map[string]int64 // AddClicks 每个短码一共被加了多少
+	addCalls   int
+	addErr     error // 不为 nil 时 AddClicks 一律返回它
 }
 
 func newFake() *fakeStore {
-	return &fakeStore{urls: map[string]string{"abc": "https://go.dev"}, errs: map[string]error{}, clicks: map[string]int64{}}
+	return &fakeStore{urls: map[string]string{"abc": "https://go.dev"}, errs: map[string]error{}, clicks: map[string]int64{}, added: map[string]int64{}}
 }
 
 func (f *fakeStore) IncrClicks(ctx context.Context, code string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.incrs++
 	if f.incrErr != nil {
 		return f.incrErr
@@ -44,11 +51,35 @@ func (f *fakeStore) IncrClicks(ctx context.Context, code string) error {
 }
 
 func (f *fakeStore) FindClicks(ctx context.Context, code string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.findClicks++
 	if _, ok := f.urls[code]; !ok {
 		return 0, repository.ErrNotFound
 	}
 	return f.clicks[code], nil
+}
+
+func (f *fakeStore) AddClicks(ctx context.Context, code string, n int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addCalls++
+	if f.addErr != nil {
+		return f.addErr
+	}
+	if _, ok := f.urls[code]; !ok {
+		return repository.ErrNotFound
+	}
+	f.added[code] += n
+	f.clicks[code] += n
+	return nil
+}
+
+// addedOf：加锁读 added（RunFlusher 在另一个 goroutine 里写）。
+func (f *fakeStore) addedOf(code string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.added[code]
 }
 
 func (f *fakeStore) Insert(ctx context.Context, code, url string) (int64, error) {
