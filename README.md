@@ -60,6 +60,21 @@ curl -i http://127.0.0.1:8080/s/<返回的 code>
 curl http://127.0.0.1:8080/stats/<返回的 code>
 ```
 
+### 用 Docker 运行
+
+不用在本机装 Go、MySQL、Redis：
+
+```bash
+cp .env.example .env      # 把里面的 MYSQL_ROOT_PASSWORD 改成自己的密码
+docker compose up --build -d
+```
+
+`compose.yaml` 启动三个容器：服务（`app`）、MySQL 8.0、Redis 7。只有服务的 8080 端口映射到本机，MySQL 和 Redis 只在 compose 的网络里，服务用服务名 `mysql:3306`、`redis:6379` 连它们；MySQL 的数据存在 `mysql-data` 卷里，`docker compose down` 后再起来数据还在（`down -v` 会连卷一起删）。服务等 MySQL、Redis 的健康检查通过以后才启动。
+
+- `Dockerfile` 是多阶段构建：第一阶段用 `golang:1.27-alpine` 编译（先复制 `go.mod`、`go.sum` 下载依赖，改代码时依赖那一层走缓存；`CGO_ENABLED=0` 编出静态程序），第二阶段只把可执行文件复制进 `alpine:3.22`，最终镜像约 80 MB。
+- 容器里监听 `0.0.0.0:8080`：默认的 `127.0.0.1` 在容器里只代表容器自己，端口映射进来的请求进不去。
+- 密码放在 `.env` 里（不提交），仓库里只有 `.env.example`。
+
 ## 测试
 
 ```bash
@@ -83,4 +98,4 @@ handler、service、cmd/server 的测试不连数据库；repository 的测试�
 ## 计划
 
 - 加了点击计数以后再压测一次，对比每次 UPDATE 和 Redis 攒着批量写回两种做法
-- Dockerfile 和 docker compose（服务、MySQL、Redis 一起启动）
+- compose 里的 Redis 加持久化（AOF）和数据卷：现在没写回 MySQL 的点击数只在 Redis 容器里

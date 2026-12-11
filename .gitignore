@@ -2,6 +2,6 @@
 *.exe
 /server
 /go-shortlink
-
+.env
 # GoLand 的项目配置
 .idea/
