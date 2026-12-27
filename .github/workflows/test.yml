@@ -1,0 +1,54 @@
+name: test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # MySQL、Redis 的版本和 compose.yaml 一致；有了它们，连数据库和缓存的测试才不会被跳过
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_DATABASE: shortlink
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=30
+      redis:
+        image: redis:7-alpine
+        ports:
+          - "6379:6379"
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=10
+
+    env:
+      GO_LEARNING_DSN: root:ci-only@tcp(127.0.0.1:3306)/shortlink?parseTime=true
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      # 每次都是全新的数据库，还没有 links 表，先用建表的测试把它建出来
+      - name: 建表
+        run: go test -run TestCreateTable ./internal/repository
+
+      - name: go test
+        run: go test ./...
