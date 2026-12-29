@@ -36,6 +36,7 @@ internal/repository/   存储层：MySQL 读写，把驱动的错误翻译成本
 - **统一的 JSON 错误响应。** 所有错误都经过 `writeError` 输出，格式一致；路径不存在、方法不对也通过 `NoRoute`、`NoMethod` 返回 JSON，而不是 Gin 默认的纯文本。
 - **访问日志用中间件。** 每个请求的方法、路径、状态码、耗时由一个中间件统一打印，不用在每个处理函数里各写一遍，新加路由也不会漏。
 - **Redis 缓存（cache-aside）挡住重复查询。** `GET /s/{code}` 先查 Redis，没命中再查 MySQL 并写回；过期时间 10 分钟再加 0～1 分钟随机，避免一大片 key 同时过期；查不到的短码也写一个空值（过期 1 分钟），避免不存在的短码每次都打到 MySQL。Redis 出错时只记日志、直接查 MySQL，读写超时设为 200ms，Redis 挂了服务照样可用。缓存层 `CachedStore` 和 repository 一样满足 `LinkStore`，service 不用改。
+- **热门短码刚过期时只放一个请求去查数据库（防击穿）。** 没命中的请求按短码的哈希从 64 把锁里取一把，拿到锁先再查一次 Redis，没有才查 MySQL；命中的请求不拿锁，Redis 出错时也不排队。测试里 500 个请求同时查同一个短码，查库次数从 200 多次降到 1 次。
 - **连接池参数按压测结果调整。** `database/sql` 默认最多只保留 2 个空闲连接：50 并发压测时，用完的连接大多被关掉、下一批又新建，到 MySQL 的 TIME_WAIT 堆到 2 万多个，还出现过一次建连失败导致的 500。调成 MaxOpenConns 50、MaxIdleConns 50、ConnMaxLifetime 5 分钟后，TIME_WAIT 降到十几个，没有再出现 500（数据见下面"压测"）。
 - **点击计数先在 Redis 里攒，每 5 秒批量写回 MySQL。** 如果每次跳转都 `UPDATE links SET clicks = clicks + 1`，热门短码的大量 UPDATE 改的是同一行，只能排队等行锁、占着连接池里的连接，还会拖慢跳转。现在跳转时只在 Redis 里 `INCR` 这个短码的计数，再 `SADD` 把短码记进一个"待写回"集合；后台 goroutine 每 5 秒从集合里 `SPOP` 出短码，用 `GETSET key 0` 把攒的数取走并清零（一步完成，并发点击不会丢），再用一条 `UPDATE ... clicks = clicks + n` 写回。写回失败就把数加回 Redis、短码放回集合，下一轮再试；短码已经不存在就丢掉。`GET /stats/{code}` 返回 MySQL 里的数加上 Redis 里还没写回的数，所以统计不会落后。Redis 出错时降级成直接 UPDATE MySQL，计数失败只记日志，不影响跳转。本机 Redis 是 5.0，没有 6.2 才有的 `GETDEL`，所以用 `GETSET`。
 - **配置走环境变量。** 启动时由 `loadConfig` 统一读取：换地址、端口只改环境变量再重启，不用改代码、重新编译。

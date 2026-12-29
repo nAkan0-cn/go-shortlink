@@ -7,8 +7,10 @@ import (
 	"errors"
 	"github.com/nAkan0-cn/go-shortlink/internal/repository"
 	"github.com/redis/go-redis/v9"
+	"hash/fnv"
 	"log"
 	"math/rand"
+	"sync"
 	"time"
 )
 
@@ -29,9 +31,18 @@ const (
 )
 
 type CachedStore struct {
-	next   Store         // 底层存储（真实运行时是 *repository.Repo）
-	rdb    *redis.Client // Redis 客户端
-	prefix string        // key 前缀，运行时用 "shortlink:s:"，测试用单独的前缀
+	next   Store          // 底层存储（真实运行时是 *repository.Repo）
+	rdb    *redis.Client  // Redis 客户端
+	prefix string         // key 前缀，运行时用 "shortlink:s:"，测试用单独的前缀
+	locks  [64]sync.Mutex // 防击穿：每个短码按哈希用其中一把，不同短码偶尔会共用
+}
+
+// lockFor 算出这个短码用哪一把锁。必须返回指针，锁复制出来就是另一把了。
+func (c *CachedStore) lockFor(code string) *sync.Mutex {
+	h := fnv.New32a()
+	h.Write([]byte(code))
+	n := h.Sum32()
+	return &c.locks[n%64]
 }
 
 func New(next Store, rdb *redis.Client, prefix string) *CachedStore {
@@ -49,42 +60,63 @@ func (c *CachedStore) Insert(ctx context.Context, code, url string) (int64, erro
 	return c.next.Insert(ctx, code, url)
 }
 
-// FindURL：先查 Redis，命中直接返回（空值表示短码不存在）；没命中查底层存储并写回。Redis 出错时只记日志、降级查底层。
+// FindURL：先查 Redis，命中直接返回（空值表示短码不存在），命中的请求不拿锁。
+// 没命中：同一个短码只放一个请求去查底层（防击穿），其他人等它写回缓存。
+// Redis 出错：只记日志，不拿锁，直接查底层（降级）。
 func (c *CachedStore) FindURL(ctx context.Context, code string) (string, error) {
-
 	key := c.prefix + code //存进 Redis 的 key 要在前面加上前缀
+
 	urlRedis, err := c.rdb.Get(ctx, key).Result()
-
 	if err == nil {
-
 		if urlRedis == "" {
 			return "", repository.ErrNotFound
 		}
-
 		return urlRedis, nil
 	}
 
 	if !errors.Is(err, redis.Nil) {
 		log.Println("redis get:", err)
+		return c.loadAndSave(ctx, code)
 	}
 
-	urlSql, err1 := c.next.FindURL(ctx, code)
+	lock := c.lockFor(code)
+	lock.Lock()
+	defer lock.Unlock()
 
-	if errors.Is(err1, repository.ErrNotFound) {
-		if err2 := c.rdb.Set(ctx, key, "", nullTTL).Err(); err2 != nil {
-			log.Println("redis set:", err2)
+	// 排队的时候，前一个请求可能已经写好缓存了，所以拿到锁要再查一次。
+	urlRedis, err1 := c.rdb.Get(ctx, key).Result()
+	if err1 == nil {
+		if urlRedis == "" {
+			return "", repository.ErrNotFound
 		}
-		return "", err1
+		return urlRedis, nil
 	}
-	if err1 != nil {
-		return "", err1
+	if !errors.Is(err1, redis.Nil) {
+		log.Println("redis get:", err1)
 	}
 
-	if err2 := c.rdb.Set(ctx, key, urlSql, baseTTL+time.Duration(rand.Int63n(int64(jitter)))).Err(); err2 != nil {
-		log.Println("redis set:", err2)
+	return c.loadAndSave(ctx, code)
+}
+
+// loadAndSave 查底层存储，并把结果写回 Redis；短码不存在就写空值。写 Redis 失败只记日志。
+func (c *CachedStore) loadAndSave(ctx context.Context, code string) (string, error) {
+	key := c.prefix + code
+
+	urlSql, err := c.next.FindURL(ctx, code)
+	if errors.Is(err, repository.ErrNotFound) {
+		if err1 := c.rdb.Set(ctx, key, "", nullTTL).Err(); err1 != nil {
+			log.Println("redis set:", err1)
+		}
+		return "", err
+	}
+	if err != nil {
+		return "", err
+	}
+
+	if err1 := c.rdb.Set(ctx, key, urlSql, baseTTL+time.Duration(rand.Int63n(int64(jitter)))).Err(); err1 != nil {
+		log.Println("redis set:", err1)
 	}
 	return urlSql, nil
-
 }
 
 // IncrClicks 先在 Redis 里攒，后台定时写回 MySQL；FindClicks 返回 MySQL 的数加上 Redis 里攒着的数
