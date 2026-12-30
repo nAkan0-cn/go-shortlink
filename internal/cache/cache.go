@@ -122,15 +122,17 @@ func (c *CachedStore) loadAndSave(ctx context.Context, code string) (string, err
 // IncrClicks 先在 Redis 里攒，后台定时写回 MySQL；FindClicks 返回 MySQL 的数加上 Redis 里攒着的数
 
 func (c *CachedStore) IncrClicks(ctx context.Context, code string) error {
-	_, err := c.rdb.Incr(ctx, c.clickKey(code)).Result()
-	if err != nil {
-		log.Println("redis incr:", err)
+
+	pipe := c.rdb.Pipeline()
+	incr := pipe.Incr(ctx, c.clickKey(code))
+	sadd := pipe.SAdd(ctx, c.dirtyKey(), code)
+	pipe.Exec(ctx)
+	if incr.Err() != nil {
+		log.Println("redis incr:", incr.Err())
 		return c.next.IncrClicks(ctx, code)
 	}
-
-	err1 := c.rdb.SAdd(ctx, c.dirtyKey(), code).Err()
-	if err1 != nil {
-		log.Println(err1)
+	if sadd.Err() != nil {
+		log.Println(sadd.Err())
 	}
 	return nil
 }

@@ -38,7 +38,7 @@ internal/repository/   存储层：MySQL 读写，把驱动的错误翻译成本
 - **Redis 缓存（cache-aside）挡住重复查询。** `GET /s/{code}` 先查 Redis，没命中再查 MySQL 并写回；过期时间 10 分钟再加 0～1 分钟随机，避免一大片 key 同时过期；查不到的短码也写一个空值（过期 1 分钟），避免不存在的短码每次都打到 MySQL。Redis 出错时只记日志、直接查 MySQL，读写超时设为 200ms，Redis 挂了服务照样可用。缓存层 `CachedStore` 和 repository 一样满足 `LinkStore`，service 不用改。
 - **热门短码刚过期时只放一个请求去查数据库（防击穿）。** 没命中的请求按短码的哈希从 64 把锁里取一把，拿到锁先再查一次 Redis，没有才查 MySQL；命中的请求不拿锁，Redis 出错时也不排队。测试里 500 个请求同时查同一个短码，查库次数从 200 多次降到 1 次。
 - **连接池参数按压测结果调整。** `database/sql` 默认最多只保留 2 个空闲连接：50 并发压测时，用完的连接大多被关掉、下一批又新建，到 MySQL 的 TIME_WAIT 堆到 2 万多个，还出现过一次建连失败导致的 500。调成 MaxOpenConns 50、MaxIdleConns 50、ConnMaxLifetime 5 分钟后，TIME_WAIT 降到十几个，没有再出现 500（数据见下面"压测"）。
-- **点击计数先在 Redis 里攒，每 5 秒批量写回 MySQL。** 如果每次跳转都 `UPDATE links SET clicks = clicks + 1`，热门短码的大量 UPDATE 改的是同一行，只能排队等行锁、占着连接池里的连接，还会拖慢跳转。现在跳转时只在 Redis 里 `INCR` 这个短码的计数，再 `SADD` 把短码记进一个"待写回"集合；后台 goroutine 每 5 秒从集合里 `SPOP` 出短码，用 `GETSET key 0` 把攒的数取走并清零（一步完成，并发点击不会丢），再用一条 `UPDATE ... clicks = clicks + n` 写回。写回失败就把数加回 Redis、短码放回集合，下一轮再试；短码已经不存在就丢掉。`GET /stats/{code}` 返回 MySQL 里的数加上 Redis 里还没写回的数，所以统计不会落后。Redis 出错时降级成直接 UPDATE MySQL，计数失败只记日志，不影响跳转。本机 Redis 是 5.0，没有 6.2 才有的 `GETDEL`，所以用 `GETSET`。
+- **点击计数先在 Redis 里攒，每 5 秒批量写回 MySQL。** 如果每次跳转都 `UPDATE links SET clicks = clicks + 1`，热门短码的大量 UPDATE 改的是同一行，只能排队等行锁、占着连接池里的连接，还会拖慢跳转。现在跳转时只在 Redis 里 `INCR` 这个短码的计数，再 `SADD` 把短码记进一个"待写回"集合，两条命令放在一个 Pipeline 里一次发出去；后台 goroutine 每 5 秒从集合里 `SPOP` 出短码，用 `GETSET key 0` 把攒的数取走并清零（一步完成，并发点击不会丢），再用一条 `UPDATE ... clicks = clicks + n` 写回。写回失败就把数加回 Redis、短码放回集合，下一轮再试；短码已经不存在就丢掉。`GET /stats/{code}` 返回 MySQL 里的数加上 Redis 里还没写回的数，所以统计不会落后。Redis 出错时降级成直接 UPDATE MySQL，计数失败只记日志，不影响跳转。本机 Redis 是 5.0，没有 6.2 才有的 `GETDEL`，所以用 `GETSET`。
 - **配置走环境变量。** 启动时由 `loadConfig` 统一读取：换地址、端口只改环境变量再重启，不用改代码、重新编译。
 
 ## 运行
@@ -96,7 +96,18 @@ handler、service、cmd/server 的测试不连数据库；repository 的测试�
 
 加缓存后每秒请求数没有提高：本机 MySQL 就在同一台机器上，这一行数据已经在 MySQL 的内存（buffer pool）里，查起来本来就快，而且 MySQL 是多线程的；Redis 执行命令是单线程，50 个并发请求在一个线程上排队，用的又是 Windows 移植版。缓存在这里的作用是让 MySQL 查询从 2 万次降到 0；数据库在远端、负载高或要读磁盘时，才会体现在响应速度上。
 
+### 用 pprof 找到的改进（加了点击计数之后）
+
+服务在 `127.0.0.1:6060` 上开着 pprof，只有本机能访问。同一台机器，`hey -n 10000 -c 50 -disable-redirects`，各跑 3 次取中间值：
+
+| 阶段 | 每秒请求数 | p99 |
+|---|---|---|
+| 加了点击计数，`INCR`、`SADD` 分两次发 | 约 5700 | 约 18.7 ms |
+| 两条命令放进一个 Pipeline | 约 8400 | 约 13.1 ms |
+
+压测时采 10 秒 CPU：约 62% 花在系统调用上（主要是收发网络数据），自己的函数里 `IncrClicks` 占 33%，是 `FindURL`（17%）的两倍，因为它要给 Redis 发两条命令，`FindURL` 只发一条。合成一次发以后，一次跳转和 Redis 的来回从 3 趟减到 2 趟。`GET` 没有一起放进去：要先知道短码存在，才能给它加点击数。
+
 ## 计划
 
-- 加了点击计数以后再压测一次，对比每次 UPDATE 和 Redis 攒着批量写回两种做法
+- 压测"每次跳转都 UPDATE MySQL"的做法，和现在 Redis 攒着批量写回对比
 - compose 里的 Redis 加持久化（AOF）和数据卷：现在没写回 MySQL 的点击数只在 Redis 容器里

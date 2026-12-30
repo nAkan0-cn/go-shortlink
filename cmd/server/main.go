@@ -15,6 +15,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	_ "net/http/pprof"
 )
 
 var errEmptyDSN = errors.New("empty_dsn")
@@ -108,5 +109,8 @@ func main() {
 	hdr := handler.New(svc)
 	mx := hdr.Routes()
 
+	go func() {
+		log.Println(http.ListenAndServe("127.0.0.1:6060", nil))
+	}()
 	log.Println(http.ListenAndServe(cF.Addr, mx))
 }
